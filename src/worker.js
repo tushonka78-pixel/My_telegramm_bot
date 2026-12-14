@@ -83,7 +83,7 @@ async function onCallback(q, env) {
     const [,matchId,roundStr,choiceStr] = data.split(":");
     return submitAnswer(env, q, matchId, Number(roundStr), Number(choiceStr));
   }
-  if (data.startsWith("rematch:")) return createMatch(env, chat, u);
+  if (data === "newduel") return createMatch(env, chat, u);
 }
 async function createMatch(env, chat, u) {
   const open = await env.DB.prepare("SELECT id FROM matches WHERE p1_id=? AND status='waiting' LIMIT 1").bind(String(u.id)).first();
@@ -176,7 +176,7 @@ async function finishMatch(env,id) {
   const title = winner ? "🏆 <b>ПОБЕДА: "+safe(winner===m.p1_id?m.p1_name:m.p2_name)+"</b>" : "🤝 <b>НИЧЬЯ</b>";
   const text = "🏁 <b>МАТЧ ЗАВЕРШЁН</b>\n\n"+title+"\n"+safe(m.p1_name)+" — "+m.score1+"\n"+safe(m.p2_name)+" — "+m.score2+"\n\nГотовы к реваншу?";
   const kb = keyboard([[{text:"⚔️ Реванш",callback_data:"rematch:"+id}],[{text:"🏆 Рейтинг",callback_data:"rating"}]]);
-  await Promise.all([say(env,m.p1_chat,text,kb),say(env,m.p2_chat,text,kb)]);
+  await Promise.all([say(env,m.p1_chat,text,keyboard([[{text:"⚔️ Новая дуэль",callback_data:"newduel"}],[{text:"🏆 Рейтинг",callback_data:"rating"}]])),say(env,m.p2_chat,text,keyboard([[{text:"⚔️ Новая дуэль",callback_data:"newduel"}],[{text:"🏆 Рейтинг",callback_data:"rating"}]]))]);
 }
 async function expireRounds(env) {
   const now=Date.now();
