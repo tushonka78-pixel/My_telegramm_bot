@@ -19,7 +19,9 @@ export default {
     if (url.pathname === "/setup" && request.method === "POST") {
       let body;
       try { body = await request.json(); } catch { return Response.json({ok:false,error:"Bad request"},{status:400}); }
-      if (!env.WEBHOOK_SECRET || body.secret !== env.WEBHOOK_SECRET) return Response.json({ok:false,error:"Неверный секрет"},{status:403});
+      const expectedSecret = String(env.WEBHOOK_SECRET || "").trim();
+      const receivedSecret = String(body.secret || "").trim();
+      if (!expectedSecret || receivedSecret !== expectedSecret) return Response.json({ok:false,error:"Неверный секрет. Длина введённого значения: "+receivedSecret.length+"; длина секрета в Worker: "+expectedSecret.length+". Сам секрет не показываем."},{status:403});
       const hook = await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/setWebhook",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({url:url.origin+"/webhook",secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query"]})});
       const result = await hook.json();
       return Response.json({ok:!!result.ok,error:result.ok?undefined:result.description});
