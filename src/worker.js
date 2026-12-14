@@ -13,6 +13,17 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return new Response("DUELIX is online");
+    if (url.pathname === "/setup" && request.method === "GET") {
+      return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>DUELIX setup</title><main style="font:16px system-ui;max-width:440px;margin:12vh auto;padding:24px"><h2>⚔️ DUELIX setup</h2><p>Вставь свой WEBHOOK_SECRET. Он отправится только на этот Worker.</p><form id="f"><input id="s" type="password" required autocomplete="off" placeholder="WEBHOOK_SECRET" style="box-sizing:border-box;width:100%;padding:14px"><button style="margin-top:12px;padding:12px 18px">Подключить Telegram</button></form><pre id="r"></pre><script>f.onsubmit=async e=>{e.preventDefault();r.textContent='Подключаем…';try{let x=await fetch('/setup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({secret:s.value})});let j=await x.json();r.textContent=j.ok?'Готово! Telegram подключён.':'Не удалось: '+(j.error||'проверь секрет');}catch(e){r.textContent='Ошибка соединения';}}</script></main>`,{headers:{"content-type":"text/html; charset=utf-8"}});
+    }
+    if (url.pathname === "/setup" && request.method === "POST") {
+      let body;
+      try { body = await request.json(); } catch { return Response.json({ok:false,error:"Bad request"},{status:400}); }
+      if (!env.WEBHOOK_SECRET || body.secret !== env.WEBHOOK_SECRET) return Response.json({ok:false,error:"Неверный секрет"},{status:403});
+      const hook = await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/setWebhook",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({url:url.origin+"/webhook",secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query"]})});
+      const result = await hook.json();
+      return Response.json({ok:!!result.ok,error:result.ok?undefined:result.description});
+    }
     if (url.pathname !== "/webhook" || request.method !== "POST") return new Response("Not found", {status:404});
     const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
     if (env.WEBHOOK_SECRET && secret !== env.WEBHOOK_SECRET) return new Response("Forbidden", {status:403});
