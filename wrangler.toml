@@ -1,0 +1,11 @@
+name = "duelix-bot"
+main = "src/worker.js"
+compatibility_date = "2026-12-14"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "duelix-db"
+database_id = "PASTE_YOUR_D1_DATABASE_ID_HERE"
+
+[triggers]
+crons = ["* * * * *"]
