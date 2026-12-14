@@ -9,3 +9,6 @@ database_id = "PASTE_YOUR_D1_DATABASE_ID_HERE"
 
 [triggers]
 crons = ["* * * * *"]
+
+[vars]
+BOT_USERNAME = "DuelixBot"
