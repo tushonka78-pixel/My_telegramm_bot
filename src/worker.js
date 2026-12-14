@@ -1,3 +1,4 @@
+// DUELIX bot — Cloudflare Git build trigger.
 const QUESTIONS = [
   { key:"logic1", title:"Какое число следующее?", body:"2 · 4 · 8 · 16 · ?", options:["24","30","32","36"], correct:2 },
   { key:"math1", title:"Быстрый счёт", body:"(18 × 2) − 7 = ?", options:["27","29","31","33"], correct:1 },
