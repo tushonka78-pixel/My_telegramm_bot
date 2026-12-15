@@ -7,8 +7,6 @@ binding = "DB"
 database_name = "duelix-db"
 database_id = "cea71f13-92ce-463e-9ad7-848b8dcb560c"
 
-[triggers]
-crons = ["* * * * *"]
 
 [vars]
 BOT_USERNAME = "DuelixBot"
