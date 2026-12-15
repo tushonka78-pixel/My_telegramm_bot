@@ -1,10 +1,10 @@
 // FARMORIA — Telegram farming game on Cloudflare Workers + D1.
 const CROPS = {
-  carrot: {name:"Морковь",emoji:"🥕",seed:1,price:3,grow:2*60*1000,rarity:"Обычная"},
-  wheat: {name:"Пшеница",emoji:"🌾",seed:2,price:6,grow:5*60*1000,rarity:"Обычная"},
-  tomato: {name:"Помидор",emoji:"🍅",seed:3,price:10,grow:10*60*1000,rarity:"Необычная"},
-  strawberry: {name:"Клубника",emoji:"🍓",seed:4,price:15,grow:20*60*1000,rarity:"Редкая"},
-  pumpkin: {name:"Тыква",emoji:"🎃",seed:6,price:24,grow:35*60*1000,rarity:"Эпическая"}
+  carrot: {name:"Морковь",emoji:"🥕",seed:1,price:3,grow:1*60*1000,rarity:"Обычная"},
+  wheat: {name:"Пшеница",emoji:"🌾",seed:5,price:12,grow:4*60*1000,rarity:"Обычная"},
+  tomato: {name:"Помидор",emoji:"🍅",seed:25,price:60,grow:10*60*1000,rarity:"Необычная"},
+  strawberry: {name:"Клубника",emoji:"🍓",seed:105,price:240,grow:22*60*1000,rarity:"Редкая"},
+  pumpkin: {name:"Тыква",emoji:"🎃",seed:450,price:1050,grow:40*60*1000,rarity:"Эпическая"}
 };
 const START_CASH = 5;
 const BED_COUNT = 2;
