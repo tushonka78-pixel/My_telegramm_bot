@@ -97,18 +97,26 @@ async function onCallback(q, env) {
     const [,matchId,roundStr,choiceStr] = data.split(":");
     return submitAnswer(env, q, matchId, Number(roundStr), Number(choiceStr));
   }
+  if (data.startsWith("cancel:")) return cancelMatch(env, chat, u, data.slice(7));
   if (data === "newduel") return createMatch(env, chat, u);
 }
 async function createMatch(env, chat, u) {
-  const open = await env.DB.prepare("SELECT id FROM matches WHERE p1_id=? AND status='waiting' LIMIT 1").bind(String(u.id)).first();
-  if (open) return say(env, chat, "У тебя уже есть ожидающая дуэль. Отправь другу предыдущую ссылку или дождись её отмены.");
+  const open = await env.DB.prepare("SELECT id,created_at FROM matches WHERE p1_id=? AND status='waiting' LIMIT 1").bind(String(u.id)).first();
+  if (open && open.created_at > Date.now() - 15*60*1000) return say(env, chat, "У тебя уже есть активное приглашение. Отмени его кнопкой ниже или дождись окончания 15 минут.");
+  if (open) await env.DB.prepare("UPDATE matches SET status='expired' WHERE id=? AND status='waiting'").bind(open.id).run();
   const id = crypto.randomUUID().replace(/-/g,"").slice(0,12);
   const code = id;
   const now = Date.now();
   await env.DB.prepare("INSERT INTO matches(id,invite_code,p1_id,p1_chat,p1_name,status,created_at) VALUES(?,?,?,?,?,'waiting',?)")
     .bind(id,code,String(u.id),String(chat),displayName(u),now).run();
   const link = "https://t.me/"+env.BOT_USERNAME+"?start=join_"+code;
-  return say(env, chat, "⚔️ <b>ДУЭЛЬ СОЗДАНА</b>\n\nТвой вызов готов. Отправь ссылку сопернику:\n"+link+"\n\nКак только он примет вызов, начнётся матч из пяти раундов.", keyboard([[{text:"📨 Пригласить соперника",url:"https://t.me/share/url?url="+encodeURIComponent(link)+"&text="+encodeURIComponent("Я вызываю тебя на дуэль в DUELIX!")}],[{text:"↩️ В меню",callback_data:"profile"}]]));
+  return say(env, chat, "⚔️ <b>ДУЭЛЬ СОЗДАНА</b>\n\nТвой вызов готов. Отправь ссылку сопернику:\n"+link+"\n\nКак только он примет вызов, начнётся матч из пяти раундов.\n\n⏳ Приглашение действует 15 минут.", keyboard([[{text:"📨 Пригласить соперника",url:"https://t.me/share/url?url="+encodeURIComponent(link)+"&text="+encodeURIComponent("Я вызываю тебя на дуэль в DUELIX!")}],[{text:"✖️ Отменить приглашение",callback_data:"cancel:"+id}],[{text:"↩️ В меню",callback_data:"profile"}]]));
+}
+async function cancelMatch(env, chat, u, id) {
+  const result = await env.DB.prepare("UPDATE matches SET status='cancelled' WHERE id=? AND p1_id=? AND status='waiting'")
+    .bind(id,String(u.id)).run();
+  if (result.meta && result.meta.changes === 1) return say(env,chat,"✖️ Приглашение отменено. Теперь можешь создать новую дуэль.",keyboard([[{text:"⚔️ Создать новую дуэль",callback_data:"create"}],[{text:"↩️ В меню",callback_data:"profile"}]]));
+  return say(env,chat,"Это приглашение уже принято, отменено или истекло.");
 }
 async function joinMatch(env, m, code) {
   const match = await env.DB.prepare("SELECT * FROM matches WHERE invite_code=?").bind(code).first();
@@ -196,7 +204,11 @@ async function expireRounds(env) {
   const now=Date.now();
   const rows=await env.DB.prepare("SELECT id,round FROM matches WHERE status='active' AND deadline<? LIMIT 30").bind(now).all();
   for (const m of (rows.results||[])) await settleRound(env,m.id,m.round,true);
-  await env.DB.prepare("UPDATE matches SET status='expired' WHERE status='waiting' AND created_at<?").bind(now-86400000).run();
+  const expired = await env.DB.prepare("SELECT id,p1_chat FROM matches WHERE status='waiting' AND created_at<? LIMIT 30").bind(now-15*60*1000).all();
+  for (const m of (expired.results||[])) {
+    const changed = await env.DB.prepare("UPDATE matches SET status='expired' WHERE id=? AND status='waiting'").bind(m.id).run();
+    if (changed.meta && changed.meta.changes === 1) await say(env,m.p1_chat,"⌛ Приглашение DUELIX истекло через 15 минут. Создай новую дуэль, когда будешь готов.");
+  }
 }
 async function showProfile(env,chat,id) {
   const u=await env.DB.prepare("SELECT * FROM users WHERE telegram_id=?").bind(String(id)).first();
