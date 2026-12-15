@@ -49,9 +49,10 @@ const safe=s=>String(s||"Фермер").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"
 const playerName=u=>u.username?"@"+u.username:(u.first_name||"Фермер");
 async function register(env,u){
   const id=String(u.id),now=Date.now();
-  const statements=[env.DB.prepare("INSERT INTO farm_players(telegram_id,username,first_name,cash,xp,created_at) VALUES(?,?,?,?,0,?) ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name").bind(id,u.username||null,u.first_name||"Фермер",START_CASH,now)];
-  for(let i=1;i<=PLOT_COUNT;i++)statements.push(env.DB.prepare("INSERT OR IGNORE INTO farm_plots(telegram_id,plot_no) VALUES(?,?)").bind(id,i));
-  await env.DB.batch(statements);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO farm_players(telegram_id,username,first_name,cash,xp,created_at) VALUES(?,?,?,?,0,?) ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name").bind(id,u.username||null,u.first_name||"Фермер",START_CASH,now),
+    env.DB.prepare("WITH RECURSIVE slots(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM slots WHERE n<?) INSERT OR IGNORE INTO farm_plots(telegram_id,plot_no) SELECT ?,n FROM slots").bind(PLOT_COUNT,id)
+  ]);
 }
 function mainKeyboard(){return kb([[{text:"🌱 Мой огород",callback_data:"garden"},{text:"🛒 Магазин",callback_data:"shop"}],[{text:"📦 Склад",callback_data:"inventory"},{text:"👤 Профиль",callback_data:"profile"}],[{text:"🏆 Рейтинг",callback_data:"rating"},{text:"❔ Помощь",callback_data:"help"}]])}
 async function home(env,chat,name,userId){const p=await env.DB.prepare("SELECT cash FROM farm_players WHERE telegram_id=?").bind(String(userId)).first();return say(env,chat,"🌻 <b>Добро пожаловать в FARMORIA!</b>\n\nПривет, "+safe(name)+"! Твой огород уже ждёт тебя.\n\n💵 Баланс: <b>$"+(p?.cash??5)+"</b>\n🌿 Участки: <b>2 грядки × 20 мест</b>\n\nПокупай семена, выращивай урожай и развивай ферму!",mainKeyboard())}
