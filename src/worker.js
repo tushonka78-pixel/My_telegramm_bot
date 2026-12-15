@@ -8,7 +8,8 @@ const CROPS = {
 };
 const START_CASH = 5;
 const BED_COUNT = 2;
-const SLOTS_PER_BED = 20;\nconst PLOT_COUNT = BED_COUNT * SLOTS_PER_BED;
+const SLOTS_PER_BED = 20;
+const PLOT_COUNT = BED_COUNT * SLOTS_PER_BED;
 const DDL = [
   "CREATE TABLE IF NOT EXISTS farm_players (telegram_id TEXT PRIMARY KEY, username TEXT, first_name TEXT, cash INTEGER NOT NULL DEFAULT 5, xp INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS farm_plots (telegram_id TEXT NOT NULL, plot_no INTEGER NOT NULL, crop_key TEXT, planted_at INTEGER, ready_at INTEGER, PRIMARY KEY (telegram_id, plot_no))",
