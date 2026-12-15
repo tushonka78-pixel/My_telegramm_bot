@@ -41,3 +41,28 @@ CREATE TABLE IF NOT EXISTS answers (
   PRIMARY KEY (match_id, round_no, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_matches_status_deadline ON matches(status, deadline);
+
+-- FARMORIA tables. Legacy DUELIX tables above are intentionally preserved.
+CREATE TABLE IF NOT EXISTS farm_players (
+  telegram_id TEXT PRIMARY KEY,
+  username TEXT,
+  first_name TEXT,
+  cash INTEGER NOT NULL DEFAULT 5,
+  xp INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS farm_plots (
+  telegram_id TEXT NOT NULL,
+  plot_no INTEGER NOT NULL,
+  crop_key TEXT,
+  planted_at INTEGER,
+  ready_at INTEGER,
+  PRIMARY KEY (telegram_id, plot_no)
+);
+CREATE TABLE IF NOT EXISTS farm_inventory (
+  telegram_id TEXT NOT NULL,
+  item_key TEXT NOT NULL,
+  quantity INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (telegram_id, item_key)
+);
+CREATE INDEX IF NOT EXISTS idx_farm_players_cash ON farm_players(cash DESC);
