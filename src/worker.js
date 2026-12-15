@@ -98,6 +98,7 @@ async function plantAll(env,chat,id){
   }
   if(!jobs.length)return say(env,chat,free.length?"🎒 На складе нет семян для посадки.":"🌿 Свободных мест на грядках нет.",kb([[{text:"📦 Склад",callback_data:"inventory"}],[{text:"🌱 Огород",callback_data:"garden"}]]));
   const statements=[];
+  const effect=await env.DB.prepare("SELECT growth_until FROM farm_effects WHERE telegram_id=?").bind(String(id)).first();if(effect?.growth_until>Date.now())for(const job of jobs)job.readyAt=job.plantedAt+Math.ceil(CROPS[job.key].grow/2);
   for(const job of jobs){
     statements.push(env.DB.prepare("UPDATE farm_plots SET crop_key=?,planted_at=?,ready_at=? WHERE telegram_id=? AND plot_no=? AND crop_key IS NULL AND EXISTS (SELECT 1 FROM farm_inventory WHERE telegram_id=? AND item_key=? AND quantity>0)").bind(job.key,job.plantedAt,job.readyAt,String(id),job.plotNo,String(id),"seed_"+job.key));
     statements.push(env.DB.prepare("UPDATE farm_inventory SET quantity=quantity-1 WHERE telegram_id=? AND item_key=? AND quantity>0 AND EXISTS (SELECT 1 FROM farm_plots WHERE telegram_id=? AND plot_no=? AND crop_key=? AND planted_at=?)").bind(String(id),"seed_"+job.key,String(id),job.plotNo,job.key,job.plantedAt));
@@ -107,30 +108,36 @@ async function plantAll(env,chat,id){
   return say(env,chat,"🌱 Посадка завершена! Посажено семян: <b>"+planted+"</b>. Свободных мест до посадки: "+free.length+".",kb([[{text:"🌿 Посмотреть огород",callback_data:"garden"}],[{text:"📦 Склад",callback_data:"inventory"}]]));
 }
 async function plant(env,chat,id,n){const p=await env.DB.prepare("SELECT * FROM farm_plots WHERE telegram_id=? AND plot_no=?").bind(String(id),n).first();if(!p||p.crop_key)return garden(env,chat,id);const inv=await env.DB.prepare("SELECT item_key,quantity FROM farm_inventory WHERE telegram_id=? AND item_key LIKE 'seed_%' AND quantity>0 ORDER BY item_key").bind(String(id)).all();const choices=(inv.results||[]).map(x=>{const key=x.item_key.slice(5),c=CROPS[key];return c?[{text:c.emoji+" "+c.name+" ×"+x.quantity,callback_data:"sow:"+n+":"+key}]:[]}).flat();if(!choices.length)return say(env,chat,"🎒 У тебя пока нет семян. Загляни в магазин!",kb([[{text:"🛒 Магазин",callback_data:"shop"}],[{text:"↩️ Назад",callback_data:"garden"}]]));return say(env,chat,"🌱 <b>Что посадим на грядке "+n+"?</b>",kb([...choices.map(x=>[{text:x.text,callback_data:x.callback_data}]),[{text:"↩️ Назад",callback_data:"garden"}]]))}
-async function sow(env,chat,id,n,key){const c=CROPS[key];if(!c)return;const take=await env.DB.prepare("UPDATE farm_inventory SET quantity=quantity-1 WHERE telegram_id=? AND item_key=? AND quantity>0").bind(String(id),"seed_"+key).run();if(!take.meta||take.meta.changes!==1)return say(env,chat,"Семена закончились. Купи новые в магазине.");const now=Date.now();const planted=await env.DB.prepare("UPDATE farm_plots SET crop_key=?,planted_at=?,ready_at=? WHERE telegram_id=? AND plot_no=? AND crop_key IS NULL").bind(key,now,now+c.grow,String(id),n).run();if(!planted.meta||planted.meta.changes!==1){await env.DB.prepare("UPDATE farm_inventory SET quantity=quantity+1 WHERE telegram_id=? AND item_key=?").bind(String(id),"seed_"+key).run();return garden(env,chat,id)}return say(env,chat,"🌱 Ты посадил(а) "+c.emoji+" <b>"+c.name+"</b>!\n\n⏳ Созреет примерно через "+duration(c.grow)+". Можешь закрыть Telegram — рост продолжится.",kb([[{text:"🌿 Мой огород",callback_data:"garden"}],[{text:"↩️ Меню",callback_data:"home"}]]))}
+async function sow(env,chat,id,n,key){const c=CROPS[key];if(!c)return;const take=await env.DB.prepare("UPDATE farm_inventory SET quantity=quantity-1 WHERE telegram_id=? AND item_key=? AND quantity>0").bind(String(id),"seed_"+key).run();if(!take.meta||take.meta.changes!==1)return say(env,chat,"Семена закончились. Купи новые в магазине.");const now=Date.now(),effect=await env.DB.prepare("SELECT growth_until FROM farm_effects WHERE telegram_id=?").bind(String(id)).first(),growTime=effect?.growth_until>now?Math.ceil(c.grow/2):c.grow;const planted=await env.DB.prepare("UPDATE farm_plots SET crop_key=?,planted_at=?,ready_at=? WHERE telegram_id=? AND plot_no=? AND crop_key IS NULL").bind(key,now,now+growTime,String(id),n).run();if(!planted.meta||planted.meta.changes!==1){await env.DB.prepare("UPDATE farm_inventory SET quantity=quantity+1 WHERE telegram_id=? AND item_key=?").bind(String(id),"seed_"+key).run();return garden(env,chat,id)}return say(env,chat,"🌱 Ты посадил(а) "+c.emoji+" <b>"+c.name+"</b>!\n\n⏳ Созреет примерно через "+duration(c.grow)+". Можешь закрыть Telegram — рост продолжится.",kb([[{text:"🌿 Мой огород",callback_data:"garden"}],[{text:"↩️ Меню",callback_data:"home"}]]))}
 async function harvest(env,chat,id,n){
   const p=await env.DB.prepare("SELECT * FROM farm_plots WHERE telegram_id=? AND plot_no=?").bind(String(id),n).first();
   if(!p||!p.crop_key)return garden(env,chat,id);
   if(Date.now()<p.ready_at)return say(env,chat,"Ещё не созрело! Осталось "+duration(p.ready_at-Date.now())+".",kb([[{text:"🌱 Огород",callback_data:"garden"}]]));
   const crop=CROPS[p.crop_key];
+  const effects=await env.DB.prepare("SELECT luck_charges,double_charges FROM farm_effects WHERE telegram_id=?").bind(String(id)).first();
+  const lucky=(effects?.luck_charges||0)>0,doubleHarvest=(effects?.double_charges||0)>0;
+  if(lucky)await env.DB.prepare("UPDATE farm_effects SET luck_charges=MAX(0,luck_charges-1) WHERE telegram_id=?").bind(String(id)).run();
+  if(doubleHarvest)await env.DB.prepare("UPDATE farm_effects SET double_charges=MAX(0,double_charges-1) WHERE telegram_id=?").bind(String(id)).run();
   const res=await env.DB.prepare("UPDATE farm_plots SET crop_key=NULL,planted_at=NULL,ready_at=NULL WHERE telegram_id=? AND plot_no=? AND crop_key=? AND ready_at<=?").bind(String(id),n,p.crop_key,Date.now()).run();
   if(!res.meta||res.meta.changes!==1)return garden(env,chat,id);
   const roll=Math.random();
   let event=null,rate=1;
+  const starChance=lucky?0.10:0.05;
   if(roll<0.05){event="cold";rate=0.85}
   else if(roll<0.10){event="drought";rate=0.85}
-  else if(roll<0.15){event="starlight";rate=1.20}
-  const itemKey="crop_"+p.crop_key+(event?"_"+event:"");
-  await env.DB.prepare("INSERT INTO farm_inventory(telegram_id,item_key,quantity) VALUES(?,?,1) ON CONFLICT(telegram_id,item_key) DO UPDATE SET quantity=quantity+1").bind(String(id),itemKey).run();
+  else if(roll<0.10+starChance){event="starlight";rate=1.20}
+  const harvestQty=doubleHarvest?2:1,itemKey="crop_"+p.crop_key+(event?"_"+event:"");
+  await env.DB.prepare("INSERT INTO farm_inventory(telegram_id,item_key,quantity) VALUES(?,?,?) ON CONFLICT(telegram_id,item_key) DO UPDATE SET quantity=quantity+excluded.quantity").bind(String(id),itemKey,harvestQty).run();
   await env.DB.prepare("UPDATE farm_players SET xp=xp+5 WHERE telegram_id=?").bind(String(id)).run();
   const eventText=event==="cold"?"❄️ <b>Холода!</b> Цена этой культуры при продаже будет −15%.":event==="drought"?"☀️ <b>Засуха!</b> Цена этой культуры при продаже будет −15%.":event==="starlight"?"🌟 <b>Мутация звездного сияния!</b> Цена этой культуры при продаже будет +20%.":"";
   const price=Math.round(crop.price*rate);
-  return say(env,chat,"🎉 Урожай собран! "+crop.emoji+" <b>"+crop.name+" ×1</b> отправлена на склад.\n"+(eventText?eventText+"\n💰 Цена продажи этой единицы: <b>$"+price+"</b>.":"🍀 Без события — обычный урожай! Цена продажи: $"+crop.price+".")+"\n⭐ +5 опыта",kb([[{text:"🧺 Собрать ещё",callback_data:"garden"}],[{text:"📦 Склад",callback_data:"inventory"}]]))
+  return say(env,chat,"🎉 Урожай собран! "+crop.emoji+" <b>"+crop.name+" ×"+harvestQty+"</b> отправлена на склад.\n"+(eventText?eventText+"\n💰 Цена продажи этой единицы: <b>$"+price+"</b>.":"🍀 Без события — обычный урожай! Цена продажи: $"+crop.price+".")+"\n⭐ +5 опыта",kb([[{text:"🧺 Собрать ещё",callback_data:"garden"}],[{text:"📦 Склад",callback_data:"inventory"}]]))
 }
 async function inventory(env,chat,id){
   const r=await env.DB.prepare("SELECT item_key,quantity FROM farm_inventory WHERE telegram_id=? AND quantity>0 ORDER BY item_key").bind(String(id)).all();
   const lines=["📦 <b>Склад</b>",""],buttons=[];
   for(const x of r.results||[]){
+    if(x.item_key.startsWith("potion_")){const key=x.item_key.slice(7),p=POTIONS[key];if(p){lines.push(p.emoji+" "+p.name+" ×"+x.quantity);buttons.push([{text:"✨ Использовать "+p.name+" ×"+x.quantity,callback_data:"usePotion:"+key}])}continue}
     const isSeed=x.item_key.startsWith("seed_");
     let key=x.item_key.replace(/^(seed_|crop_)/,""),event=null;
     for(const suffix of ["cold","drought","starlight"])if(key.endsWith("_"+suffix)){event=suffix;key=key.slice(0,-(suffix.length+1));break}
@@ -155,7 +162,7 @@ async function sell(env,chat,id,key){
   if(!take.meta||take.meta.changes!==1)return inventory(env,chat,id);
   const rate=event==="starlight"?1.2:event?0.85:1;
   const unitPrice=Math.round(crop.price*rate),earned=unitPrice*row.quantity;
-  await env.DB.prepare("UPDATE farm_players SET cash=cash+? WHERE telegram_id=?").bind(earned,String(id)).run();
+  await env.DB.batch([env.DB.prepare("UPDATE farm_players SET cash=cash+? WHERE telegram_id=?").bind(earned,String(id)),env.DB.prepare("INSERT INTO farm_sales(telegram_id,sold_at,amount) VALUES(?,?,?)").bind(String(id),Date.now(),earned)]);
   const label=event==="cold"?"❄️ Холода":event==="drought"?"☀️ Засуха":event==="starlight"?"🌟 Звёздное сияние":"Обычный урожай";
   return say(env,chat,"💰 Продано: "+crop.emoji+" "+crop.name+" ×"+row.quantity+"\nСобытие: "+label+"\nЦена за штуку: $"+unitPrice+"\nПолучено: <b>$"+earned+"</b>.",kb([[{text:"📦 Склад",callback_data:"inventory"}],[{text:"🌱 Огород",callback_data:"garden"}]]))
 }
