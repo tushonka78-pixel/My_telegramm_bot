@@ -61,11 +61,13 @@ export default {
       if(update.callback_query)await onCallback(update.callback_query,env);
       if(Number.isInteger(update.update_id)&&update.update_id%100===0){
         const cutoff=Date.now()-7*86400000;
-        await env.DB.batch([
-          env.DB.prepare("DELETE FROM farm_updates WHERE processed_at<?").bind(cutoff),
-          env.DB.prepare("DELETE FROM farm_harvest_claims WHERE created_at<?").bind(cutoff),
-          env.DB.prepare("DELETE FROM farm_plant_claims WHERE created_at<?").bind(cutoff)
-        ]);
+        try{
+          await env.DB.batch([
+            env.DB.prepare("DELETE FROM farm_updates WHERE processed_at<?").bind(cutoff),
+            env.DB.prepare("DELETE FROM farm_harvest_claims WHERE created_at<?").bind(cutoff),
+            env.DB.prepare("DELETE FROM farm_plant_claims WHERE created_at<?").bind(cutoff)
+          ]);
+        }catch(cleanupError){console.error("Farmoria cleanup failed",cleanupError)}
       }
       return new Response("ok");
     }catch(e){
