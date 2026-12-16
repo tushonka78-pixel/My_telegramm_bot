@@ -44,7 +44,7 @@ The D1 database binding is configured in `wrangler.toml` as `DB`. The Worker cre
 
 - Test the full game loop with several Telegram accounts.
 - Test simultaneous purchases, planting, harvesting, and selling.
-- Webhook update IDs are recorded after successful processing; transient processing failures return HTTP 500 so Telegram can retry. Duplicate gameplay actions are guarded by conditional database updates.
+- Webhook update IDs are claimed before processing to block concurrent duplicates; failed processing releases the claim and returns HTTP 500 so Telegram can retry. Duplicate gameplay actions are guarded by conditional database updates.
 - Bulk harvest is processed as a set-based D1 batch rather than sequential per-plot database calls.
 - Webhook update IDs are deduplicated for seven days.
 - Seed planting, harvest claims, potion activation, and daily rewards use conditional transactional batches to prevent duplicate or partial grants.
