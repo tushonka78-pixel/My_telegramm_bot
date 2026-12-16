@@ -6,7 +6,7 @@ FARMORIA is a cozy virtual garden game for Telegram. Players buy seeds with in-g
 
 - Private-chat Telegram bot with inline menu.
 - 2 garden beds with 20 plots each (40 plots total).
-- Nine crops with different prices, growth times, and rarities.
+- Twelve crops with different prices, growth times, and rarities, including pattypan squash, eggplant, and kiwi.
 - Offline crop growth.
 - Bulk planting and bulk harvesting.
 - Inventory for seeds, produce, and potions.
@@ -44,6 +44,8 @@ The D1 database binding is configured in `wrangler.toml` as `DB`. The Worker cre
 
 - Test the full game loop with several Telegram accounts.
 - Test simultaneous purchases, planting, harvesting, and selling.
+- Webhook update IDs are claimed before processing to block concurrent duplicates; failed processing releases the claim and returns HTTP 500 so Telegram can retry. Duplicate gameplay actions are guarded by conditional database updates.
+- Bulk harvest is processed as a set-based D1 batch rather than sequential per-plot database calls.
 - Webhook update IDs are deduplicated for seven days.
 - Seed planting, harvest claims, potion activation, and daily rewards use conditional transactional batches to prevent duplicate or partial grants.
 - Continue testing simultaneous purchases, planting, harvesting, and selling; review any remaining edge cases.

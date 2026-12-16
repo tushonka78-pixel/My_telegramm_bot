@@ -49,8 +49,35 @@ export default {
     const secret=request.headers.get("X-Telegram-Bot-Api-Secret-Token");
     if(!env.WEBHOOK_SECRET||secret!==env.WEBHOOK_SECRET)return new Response("Forbidden",{status:403});
     let update;try{update=await request.json()}catch{return new Response("Bad JSON",{status:400})}
-    try{await ensureSchema(env);if(Number.isInteger(update.update_id)){const claimed=await env.DB.prepare("INSERT OR IGNORE INTO farm_updates(update_id,processed_at) VALUES(?,?)").bind(update.update_id,Date.now()).run();if(claimed.meta?.changes!==1)return new Response("ok");if(update.update_id%100===0){const cutoff=Date.now()-7*86400000;await env.DB.batch([env.DB.prepare("DELETE FROM farm_updates WHERE processed_at<?").bind(cutoff),env.DB.prepare("DELETE FROM farm_harvest_claims WHERE created_at<?").bind(cutoff),env.DB.prepare("DELETE FROM farm_plant_claims WHERE created_at<?").bind(cutoff)])}}if(update.message)await onMessage(update.message,env);if(update.callback_query)await onCallback(update.callback_query,env)}catch(e){console.error("Farmoria update failed",e)}
-    return new Response("ok");
+    let claimedUpdate=false;
+    try{
+      await ensureSchema(env);
+      if(Number.isInteger(update.update_id)){
+        const claim=await env.DB.prepare("INSERT OR IGNORE INTO farm_updates(update_id,processed_at) VALUES(?,?)").bind(update.update_id,Date.now()).run();
+        if(claim.meta?.changes!==1)return new Response("ok");
+        claimedUpdate=true;
+      }
+      if(update.message)await onMessage(update.message,env);
+      if(update.callback_query)await onCallback(update.callback_query,env);
+      if(Number.isInteger(update.update_id)&&update.update_id%100===0){
+        const cutoff=Date.now()-7*86400000;
+        try{
+          await env.DB.batch([
+            env.DB.prepare("DELETE FROM farm_updates WHERE processed_at<?").bind(cutoff),
+            env.DB.prepare("DELETE FROM farm_harvest_claims WHERE created_at<?").bind(cutoff),
+            env.DB.prepare("DELETE FROM farm_plant_claims WHERE created_at<?").bind(cutoff)
+          ]);
+        }catch(cleanupError){console.error("Farmoria cleanup failed",cleanupError)}
+      }
+      return new Response("ok");
+    }catch(e){
+      console.error("Farmoria update failed",e);
+      if(claimedUpdate&&Number.isInteger(update.update_id)){
+        try{await env.DB.prepare("DELETE FROM farm_updates WHERE update_id=?").bind(update.update_id).run()}
+        catch(cleanupError){console.error("Farmoria update claim cleanup failed",cleanupError)}
+      }
+      return new Response("Temporary processing error",{status:500});
+    }
   }
 };
 let schemaReady;
@@ -118,18 +145,60 @@ async function plant(env,chat,id,n){const p=await env.DB.prepare("SELECT * FROM 
 async function sow(env,chat,id,n,key){const crop=CROPS[key];if(!crop||!Number.isInteger(n)||n<1||n>PLOT_COUNT)return garden(env,chat,id);const now=Date.now(),claimId=crypto.randomUUID(),effect=await env.DB.prepare("SELECT growth_until FROM farm_effects WHERE telegram_id=?").bind(String(id)).first(),growTime=effect?.growth_until>now?Math.ceil(crop.grow/2):crop.grow,readyAt=now+growTime;const results=await env.DB.batch([env.DB.prepare("INSERT INTO farm_plant_claims(claim_id,telegram_id,plot_no,crop_key,planted_at,ready_at,created_at) SELECT ?,p.telegram_id,p.plot_no,?,?,?,? FROM farm_plots p JOIN farm_inventory i ON i.telegram_id=p.telegram_id AND i.item_key=? AND i.quantity>0 WHERE p.telegram_id=? AND p.plot_no=? AND p.crop_key IS NULL").bind(claimId,key,now,readyAt,now,"seed_"+key,String(id),n),env.DB.prepare("UPDATE farm_inventory SET quantity=quantity-1 WHERE telegram_id=? AND item_key=? AND quantity>0 AND EXISTS (SELECT 1 FROM farm_plant_claims WHERE claim_id=?)").bind(String(id),"seed_"+key,claimId),env.DB.prepare("UPDATE farm_plots SET crop_key=(SELECT crop_key FROM farm_plant_claims WHERE claim_id=?),planted_at=(SELECT planted_at FROM farm_plant_claims WHERE claim_id=?),ready_at=(SELECT ready_at FROM farm_plant_claims WHERE claim_id=?) WHERE telegram_id=? AND plot_no=? AND crop_key IS NULL AND EXISTS (SELECT 1 FROM farm_plant_claims WHERE claim_id=?)").bind(claimId,claimId,claimId,String(id),n,claimId),env.DB.prepare("DELETE FROM farm_plant_claims WHERE claim_id=?").bind(claimId)]);if(results[0]?.meta?.changes!==1||results[1]?.meta?.changes!==1||results[2]?.meta?.changes!==1)return say(env,chat,"Не удалось посадить: проверь, что место свободно и семена есть на складе.",kb([[{text:"📦 Склад",callback_data:"inventory"}],[{text:"🌱 Огород",callback_data:"garden"}]]));return say(env,chat,"🌱 Ты посадил(а) "+crop.emoji+" <b>"+crop.name+"</b>!\n\n⏳ Созреет примерно через "+duration(growTime)+". Можешь закрыть Telegram — рост продолжится.",kb([[{text:"🌿 Мой огород",callback_data:"garden"}],[{text:"↩️ Меню",callback_data:"home"}]]))}
 async function harvest(env,chat,id,n,silent=false){if(!Number.isInteger(n)||n<1||n>PLOT_COUNT)return silent?null:garden(env,chat,id);const p=await env.DB.prepare("SELECT * FROM farm_plots WHERE telegram_id=? AND plot_no=?").bind(String(id),n).first();if(!p||!p.crop_key)return silent?null:garden(env,chat,id);if(Date.now()<p.ready_at)return silent?null:say(env,chat,"Ещё не созрело! Осталось "+duration(p.ready_at-Date.now())+".",kb([[{text:"🌱 Огород",callback_data:"garden"}]]));const crop=CROPS[p.crop_key];if(!crop)return silent?null:garden(env,chat,id);const claimId=crypto.randomUUID(),now=Date.now();const results=await env.DB.batch([env.DB.prepare("INSERT INTO farm_harvest_claims(claim_id,telegram_id,plot_no,crop_key,event_key,luck_used,double_used,quantity,created_at) SELECT ?,p.telegram_id,p.plot_no,p.crop_key,CASE WHEN roll.n<5 THEN 'cold' WHEN roll.n<10 THEN 'drought' WHEN roll.n<10+CASE WHEN COALESCE(e.luck_charges,0)>0 THEN 10 ELSE 5 END THEN 'starlight' ELSE '' END,CASE WHEN COALESCE(e.luck_charges,0)>0 THEN 1 ELSE 0 END,CASE WHEN COALESCE(e.double_charges,0)>0 THEN 1 ELSE 0 END,CASE WHEN COALESCE(e.double_charges,0)>0 THEN 2 ELSE 1 END,? FROM farm_plots p LEFT JOIN farm_effects e ON e.telegram_id=p.telegram_id CROSS JOIN (SELECT abs(random())%100 AS n) roll WHERE p.telegram_id=? AND p.plot_no=? AND p.crop_key=? AND p.ready_at<=?").bind(claimId,now,String(id),n,p.crop_key,now),env.DB.prepare("UPDATE farm_plots SET crop_key=NULL,planted_at=NULL,ready_at=NULL WHERE telegram_id=? AND plot_no=? AND EXISTS (SELECT 1 FROM farm_harvest_claims WHERE claim_id=? AND telegram_id=? AND plot_no=?)").bind(String(id),n,claimId,String(id),n),env.DB.prepare("UPDATE farm_effects SET luck_charges=luck_charges-1 WHERE telegram_id=? AND luck_charges>0 AND EXISTS (SELECT 1 FROM farm_harvest_claims WHERE claim_id=? AND luck_used=1)").bind(String(id),claimId),env.DB.prepare("UPDATE farm_effects SET double_charges=double_charges-1 WHERE telegram_id=? AND double_charges>0 AND EXISTS (SELECT 1 FROM farm_harvest_claims WHERE claim_id=? AND double_used=1)").bind(String(id),claimId),env.DB.prepare("INSERT INTO farm_inventory(telegram_id,item_key,quantity) SELECT telegram_id,'crop_'||crop_key||CASE WHEN event_key='' THEN '' ELSE '_'||event_key END,quantity FROM farm_harvest_claims WHERE claim_id=? ON CONFLICT(telegram_id,item_key) DO UPDATE SET quantity=quantity+excluded.quantity").bind(claimId),env.DB.prepare("UPDATE farm_players SET xp=xp+5 WHERE telegram_id=? AND EXISTS (SELECT 1 FROM farm_harvest_claims WHERE claim_id=?)").bind(String(id),claimId)]);if(results[0]?.meta?.changes!==1)return silent?null:garden(env,chat,id);const claim=await env.DB.prepare("SELECT crop_key,event_key,quantity FROM farm_harvest_claims WHERE claim_id=?").bind(claimId).first();await env.DB.prepare("DELETE FROM farm_harvest_claims WHERE claim_id=?").bind(claimId).run();if(!claim)return silent?null:garden(env,chat,id);const event=claim.event_key||null,harvestQty=claim.quantity;const eventText=event==="cold"?"❄️ <b>Холода!</b> Цена этой культуры при продаже будет −15%.":event==="drought"?"☀️ <b>Засуха!</b> Цена этой культуры при продаже будет −15%.":event==="starlight"?"🌟 <b>Мутация звездного сияния!</b> Цена этой культуры при продаже будет +20%.":"";if(silent)return {cropKey:claim.crop_key,quantity:harvestQty,event};const price=Math.round(crop.price*(event==="starlight"?1.2:event?0.85:1));return say(env,chat,"🎉 Урожай собран! "+crop.emoji+" <b>"+crop.name+" ×"+harvestQty+"</b> отправлена на склад.\n"+(eventText?eventText+"\n💰 Цена продажи этой единицы: <b>$"+price+"</b>.":"🍀 Без события — обычный урожай! Цена продажи: $"+crop.price+".")+"\n⭐ +5 опыта",kb([[{text:"🧺 Собрать ещё",callback_data:"garden"}],[{text:"📦 Склад",callback_data:"inventory"}]]))}
 async function harvestAll(env,chat,id){
-  const ready=await env.DB.prepare("SELECT plot_no FROM farm_plots WHERE telegram_id=? AND crop_key IS NOT NULL AND ready_at<=? ORDER BY plot_no").bind(String(id),Date.now()).all();
-  const plots=ready.results||[];
-  if(!plots.length)return say(env,chat,"⏳ Пока нет созревшего урожая. Загляни чуть позже!",kb([[{text:"🌱 Огород",callback_data:"garden"}]]));
-  const totals=new Map();let collected=0,units=0;
-  for(const plot of plots){
-    const result=await harvest(env,chat,id,plot.plot_no,true);
-    if(!result)continue;
-    collected++;units+=result.quantity;
-    const key=result.cropKey+(result.event?"_"+result.event:"");
-    totals.set(key,(totals.get(key)||0)+result.quantity);
+  const now=Date.now(),batchId=crypto.randomUUID(),prefix=batchId+":";
+  await env.DB.batch([
+    env.DB.prepare(`WITH ready AS (
+      SELECT p.telegram_id,p.plot_no,p.crop_key,e.luck_charges,e.double_charges,
+        (SELECT COUNT(*) FROM farm_plots p2
+         WHERE p2.telegram_id=p.telegram_id AND p2.crop_key IS NOT NULL
+           AND p2.ready_at<=? AND p2.plot_no<p.plot_no) AS seq
+      FROM farm_plots p
+      LEFT JOIN farm_effects e ON e.telegram_id=p.telegram_id
+      WHERE p.telegram_id=? AND p.crop_key IS NOT NULL AND p.ready_at<=?
+    )
+    INSERT INTO farm_harvest_claims
+      (claim_id,telegram_id,plot_no,crop_key,event_key,luck_used,double_used,quantity,created_at)
+    SELECT ? || ':' || plot_no,telegram_id,plot_no,crop_key,
+      CASE abs(random())%20
+        WHEN 0 THEN 'cold'
+        WHEN 1 THEN 'drought'
+        WHEN 2 THEN 'starlight'
+        WHEN 3 THEN CASE WHEN COALESCE(luck_charges,0)>seq THEN 'starlight' ELSE '' END
+        ELSE ''
+      END,
+      CASE WHEN COALESCE(luck_charges,0)>seq THEN 1 ELSE 0 END,
+      CASE WHEN COALESCE(double_charges,0)>seq THEN 1 ELSE 0 END,
+      CASE WHEN COALESCE(double_charges,0)>seq THEN 2 ELSE 1 END,
+      ?
+    FROM ready`).bind(now,String(id),now,batchId,now),
+    env.DB.prepare(`UPDATE farm_plots SET crop_key=NULL,planted_at=NULL,ready_at=NULL
+      WHERE telegram_id=? AND EXISTS (
+        SELECT 1 FROM farm_harvest_claims c
+        WHERE c.claim_id LIKE ? || '%' AND c.telegram_id=farm_plots.telegram_id
+          AND c.plot_no=farm_plots.plot_no
+      )`).bind(String(id),prefix),
+    env.DB.prepare(`UPDATE farm_effects
+      SET luck_charges=MAX(0,luck_charges-(SELECT COALESCE(SUM(luck_used),0) FROM farm_harvest_claims WHERE claim_id LIKE ? || '%')),
+          double_charges=MAX(0,double_charges-(SELECT COALESCE(SUM(double_used),0) FROM farm_harvest_claims WHERE claim_id LIKE ? || '%'))
+      WHERE telegram_id=? AND EXISTS (SELECT 1 FROM farm_harvest_claims WHERE claim_id LIKE ? || '%')`).bind(prefix,prefix,String(id),prefix),
+    env.DB.prepare(`INSERT INTO farm_inventory(telegram_id,item_key,quantity)
+      SELECT telegram_id,'crop_' || crop_key || CASE WHEN event_key='' THEN '' ELSE '_' || event_key END,SUM(quantity)
+      FROM farm_harvest_claims WHERE claim_id LIKE ? || '%'
+      GROUP BY telegram_id,crop_key,event_key
+      ON CONFLICT(telegram_id,item_key) DO UPDATE SET quantity=quantity+excluded.quantity`).bind(prefix),
+    env.DB.prepare(`UPDATE farm_players SET xp=xp+5*(SELECT COUNT(*) FROM farm_harvest_claims WHERE claim_id LIKE ? || '%')
+      WHERE telegram_id=? AND EXISTS (SELECT 1 FROM farm_harvest_claims WHERE claim_id LIKE ? || '%')`).bind(prefix,String(id),prefix)
+  ]);
+  const claims=await env.DB.prepare("SELECT crop_key,event_key,quantity FROM farm_harvest_claims WHERE claim_id LIKE ? || '%' ORDER BY plot_no").bind(prefix).all();
+  const rows=claims.results||[];
+  if(!rows.length)return say(env,chat,"⏳ Пока нет созревшего урожая. Загляни чуть позже!",kb([[{text:"🌱 Огород",callback_data:"garden"}]]));
+  const totals=new Map();let units=0;
+  for(const claim of rows){
+    units+=claim.quantity;
+    const key=claim.crop_key+(claim.event_key?"_"+claim.event_key:"");
+    totals.set(key,(totals.get(key)||0)+claim.quantity);
   }
-  if(!collected)return say(env,chat,"⏳ Урожай уже собран или ещё не созрел. Обнови огород.",kb([[{text:"🌱 Огород",callback_data:"garden"}]]));
+  await env.DB.prepare("DELETE FROM farm_harvest_claims WHERE claim_id LIKE ? || '%'").bind(prefix).run();
   const lines=["🎉 <b>ВЕСЬ ГОТОВЫЙ УРОЖАЙ СОБРАН!</b>",""];
   for(const [key,qty] of totals){
     let cropKey=key,event="";
@@ -138,7 +207,7 @@ async function harvestAll(env,chat,id){
     const eventLabel=event==="cold"?" ❄️":event==="drought"?" ☀️":event==="starlight"?" 🌟":"";
     lines.push(crop.emoji+" "+crop.name+eventLabel+" ×"+qty);
   }
-  lines.push("\n🌾 Собрано растений: <b>"+collected+"</b>\n📦 Всего единиц урожая: <b>"+units+"</b>");
+  lines.push("\n🌾 Собрано растений: <b>"+rows.length+"</b>\n📦 Всего единиц урожая: <b>"+units+"</b>");
   return say(env,chat,lines.join("\n"),kb([[{text:"📦 Открыть склад",callback_data:"inventory"}],[{text:"🌱 Огород",callback_data:"garden"}]]));
 }
 async function inventory(env,chat,id){
