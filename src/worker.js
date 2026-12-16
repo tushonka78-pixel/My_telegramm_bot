@@ -49,28 +49,31 @@ export default {
     const secret=request.headers.get("X-Telegram-Bot-Api-Secret-Token");
     if(!env.WEBHOOK_SECRET||secret!==env.WEBHOOK_SECRET)return new Response("Forbidden",{status:403});
     let update;try{update=await request.json()}catch{return new Response("Bad JSON",{status:400})}
+    let claimedUpdate=false;
     try{
       await ensureSchema(env);
       if(Number.isInteger(update.update_id)){
-        const seen=await env.DB.prepare("SELECT update_id FROM farm_updates WHERE update_id=?").bind(update.update_id).first();
-        if(seen)return new Response("ok");
+        const claim=await env.DB.prepare("INSERT OR IGNORE INTO farm_updates(update_id,processed_at) VALUES(?,?)").bind(update.update_id,Date.now()).run();
+        if(claim.meta?.changes!==1)return new Response("ok");
+        claimedUpdate=true;
       }
       if(update.message)await onMessage(update.message,env);
       if(update.callback_query)await onCallback(update.callback_query,env);
-      if(Number.isInteger(update.update_id)){
-        await env.DB.prepare("INSERT OR IGNORE INTO farm_updates(update_id,processed_at) VALUES(?,?)").bind(update.update_id,Date.now()).run();
-        if(update.update_id%100===0){
-          const cutoff=Date.now()-7*86400000;
-          await env.DB.batch([
-            env.DB.prepare("DELETE FROM farm_updates WHERE processed_at<?").bind(cutoff),
-            env.DB.prepare("DELETE FROM farm_harvest_claims WHERE created_at<?").bind(cutoff),
-            env.DB.prepare("DELETE FROM farm_plant_claims WHERE created_at<?").bind(cutoff)
-          ]);
-        }
+      if(Number.isInteger(update.update_id)&&update.update_id%100===0){
+        const cutoff=Date.now()-7*86400000;
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM farm_updates WHERE processed_at<?").bind(cutoff),
+          env.DB.prepare("DELETE FROM farm_harvest_claims WHERE created_at<?").bind(cutoff),
+          env.DB.prepare("DELETE FROM farm_plant_claims WHERE created_at<?").bind(cutoff)
+        ]);
       }
       return new Response("ok");
     }catch(e){
       console.error("Farmoria update failed",e);
+      if(claimedUpdate&&Number.isInteger(update.update_id)){
+        try{await env.DB.prepare("DELETE FROM farm_updates WHERE update_id=?").bind(update.update_id).run()}
+        catch(cleanupError){console.error("Farmoria update claim cleanup failed",cleanupError)}
+      }
       return new Response("Temporary processing error",{status:500});
     }
   }
