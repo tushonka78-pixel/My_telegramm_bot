@@ -45,7 +45,7 @@ export default {
     const secret=request.headers.get("X-Telegram-Bot-Api-Secret-Token");
     if(!env.WEBHOOK_SECRET||secret!==env.WEBHOOK_SECRET)return new Response("Forbidden",{status:403});
     let update;try{update=await request.json()}catch{return new Response("Bad JSON",{status:400})}
-    try{await ensureSchema(env);if(Number.isInteger(update.update_id)){const claimed=await env.DB.prepare("INSERT OR IGNORE INTO farm_updates(update_id,processed_at) VALUES(?,?)").bind(update.update_id,Date.now()).run();if(claimed.meta?.changes!==1)return new Response("ok");if(update.update_id%100===0)await env.DB.prepare("DELETE FROM farm_updates WHERE processed_at<?").bind(Date.now()-7*86400000).run()}if(update.message)await onMessage(update.message,env);if(update.callback_query)await onCallback(update.callback_query,env)}catch(e){console.error("Farmoria update failed",e)}
+    try{await ensureSchema(env);if(Number.isInteger(update.update_id)){const claimed=await env.DB.prepare("INSERT OR IGNORE INTO farm_updates(update_id,processed_at) VALUES(?,?)").bind(update.update_id,Date.now()).run();if(claimed.meta?.changes!==1)return new Response("ok");if(update.update_id%100===0){const cutoff=Date.now()-7*86400000;await env.DB.batch([env.DB.prepare("DELETE FROM farm_updates WHERE processed_at<?").bind(cutoff),env.DB.prepare("DELETE FROM farm_harvest_claims WHERE created_at<?").bind(cutoff)])}}if(update.message)await onMessage(update.message,env);if(update.callback_query)await onCallback(update.callback_query,env)}catch(e){console.error("Farmoria update failed",e)}
     return new Response("ok");
   }
 };
