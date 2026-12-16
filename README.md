@@ -44,7 +44,9 @@ The D1 database binding is configured in `wrangler.toml` as `DB`. The Worker cre
 
 - Test the full game loop with several Telegram accounts.
 - Test simultaneous purchases, planting, harvesting, and selling.
-- Add update idempotency and stronger transactional handling for inventory/currency changes.
+- Webhook update IDs are deduplicated for seven days.
+- Seed planting, harvest claims, potion activation, and daily rewards use conditional transactional batches to prevent duplicate or partial grants.
+- Continue testing simultaneous purchases, planting, harvesting, and selling; review any remaining edge cases.
 - Add a privacy notice and a support contact.
 - Review Cloudflare usage/limits and set up database backups.
 - If digital goods are introduced later, implement Telegram Stars using invoices, pre-checkout validation, successful-payment confirmation, transaction records, refunds, and support. Never grant a paid item merely because a checkout was opened.
